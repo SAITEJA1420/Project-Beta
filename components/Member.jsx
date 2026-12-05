@@ -1,0 +1,191 @@
+import { useState, useEffect, useCallback } from "react";
+import { db, result, requireUser, readable } from "../lib/client";
+import { Brand } from "./Auth";
+import Icon from "./Icon";
+const tabs = [
+  ["home", "dashboard", "Home"],
+  ["courses", "courses", "Courses"],
+  ["tests", "tests", "Tests"],
+  ["cohort", "cohort", "Cohort"],
+  ["profile", "profile", "Profile"],
+];
+export function Heading({ label, title, children }) {
+  return (
+    <header className="page-head">
+      <p className="eyebrow">{label}</p>
+      <h1 className="page-title">{title}</h1>
+      {children && <p className="page-sub">{children}</p>}
+    </header>
+  );
+}
+export function Action({
+  href,
+  children,
+  quiet = false,
+  small = false,
+  ...rest
+}) {
+  const className =
+    "button " +
+    (quiet ? "button--quiet" : "button--buy") +
+    (small ? " button--sm" : "");
+  return href ? (
+    <a href={href} className={className} {...rest}>
+      {children}
+    </a>
+  ) : (
+    <button className={className} {...rest}>
+      {children}
+    </button>
+  );
+}
+export function Empty({ icon = "lock", title, children }) {
+  return (
+    <div className="state">
+      <div className="state-mark">
+        <Icon name={icon} />
+      </div>
+      <p className="state-title">{title}</p>
+      {children}
+    </div>
+  );
+}
+export function useTask() {
+  const [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState("");
+  async function run(fn) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      setNotice((await fn()) || "");
+    } catch (e) {
+      setNotice(readable(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { run, busy, notice };
+}
+export function Notice({ text }) {
+  return text ? (
+    <p className="feedback" role="status">
+      {text}
+    </p>
+  ) : null;
+}
+export default function Member({ page, View }) {
+  const [state, setState] = useState(null),
+    [error, setError] = useState(""),
+    [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((r) => r + 1), []);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setError("");
+      const u = await requireUser();
+      if (!u || !active) return;
+      const [purchases, progress] = await Promise.all([
+        result(
+          db
+            .from("purchases")
+            .select("product,amount_inr,created_at,reference")
+            .eq("user_id", u.id)
+            .order("created_at", { ascending: false }),
+        ),
+        result(
+          db.from("lesson_progress").select("lesson_id").eq("user_id", u.id),
+        ),
+      ]);
+      if (active)
+        setState({
+          user: u,
+          purchases,
+          owned: purchases.map((p) => p.product),
+          done: progress.map((p) => p.lesson_id),
+        });
+    }
+    load().catch((e) => {
+      if (active) setError(readable(e));
+    });
+    const {
+      data: { subscription },
+    } = db.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") location.replace("/login");
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [revision]);
+  const name =
+    state?.user.user_metadata?.full_name ||
+    state?.user.email?.split("@")[0] ||
+    "Member";
+  const avatar = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase();
+  const nav = tabs.map(([icon, path, label]) => (
+    <a
+      key={path}
+      href={"/" + path}
+      aria-current={
+        (page === "course" ? "courses" : page) === path ? "page" : undefined
+      }
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </a>
+  ));
+  return (
+    <div className="app-page">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <div className="app">
+        <aside className="app-side band-dark">
+          <Brand />
+          <nav className="app-nav" aria-label="Member area">
+            {nav}
+          </nav>
+          <div className="app-user">
+            <span className="avatar">{avatar}</span>
+            <span>
+              <strong>{name}</strong>
+              <small>{state?.user.email}</small>
+            </span>
+          </div>
+        </aside>
+        <header className="app-topbar band-dark">
+          <Brand />
+          <a className="avatar-link" href="/profile" aria-label="Your profile">
+            <span className="avatar">{avatar}</span>
+          </a>
+        </header>
+        <main id="main" className="app-main" tabIndex="-1">
+          {error ? (
+            <Empty title="We couldn’t load this page.">
+              <p>{error}</p>
+              <Action onClick={refresh}>Try again</Action>
+            </Empty>
+          ) : state ? (
+            <View {...state} name={name} refresh={refresh} />
+          ) : (
+            <div aria-busy="true">
+              <div className="skel skel--title" />
+              <div className="skel skel--line" />
+              <p role="status">Loading your page…</p>
+            </div>
+          )}
+        </main>
+        <nav className="app-tabbar band-dark" aria-label="Member area">
+          {nav}
+        </nav>
+      </div>
+    </div>
+  );
+}
