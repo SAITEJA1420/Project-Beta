@@ -12,7 +12,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. The public client defaults to the Supabase project in the prototype. Override both public environment variables to use staging. Server secrets belong in the deployment environment. A Supabase dashboard password is never an application setting.
+Open http://localhost:3000. The app reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from `.env.local`. Set the same pair in your hosting environment before building or deploying. Server secrets belong in the deployment environment.
 
 ```sh
 npm test
@@ -22,7 +22,7 @@ npm start
 
 ## Set up Supabase
 
-1. Use the Supabase CLI with a project-management session and link to the intended project. For the original project the ref is `uyipuarbwsxgzjfbsmex`. Review pending migrations using `supabase db push --dry-run`, then apply them with `supabase db push`. On an existing installation review versions and take a backup first. With SQL Editor access, run each file under `supabase/migrations` once in filename order.
+1. Link the Supabase CLI to the same project named in `NEXT_PUBLIC_SUPABASE_URL`. Review the linked project's pending migrations before applying them. On an existing installation review versions and take a backup first. With SQL Editor access, run each pending file under `supabase/migrations` once in filename order.
 2. In Authentication, set the Site URL to the actual application origin. Allow the app’s confirmation and password-reset destinations, including the member and checkout routes used for post-login returns. Configure the equivalent localhost routes for development. Enable email confirmations, configure production SMTP, verify delivery and optionally enable Google OAuth with your Google client credentials. The login screen checks the configured providers.
 3. The migrations preserve existing purchases, switch off the prototype's automatic tester-grant trigger and create a private `course-media` bucket. Review earlier rows with purchase reference `tester`, and test sessions and slots from the original prototype before launch. Existing access is preserved. Confirm the media bucket is private if it already existed.
 4. Upload owned recordings and resources to the private bucket. Set `lesson_material.video_path` and `resource_path` to their object names. Each catalogue lesson has a database row. Written study material ships for the non-interview lessons; original interview recordings and statements about real interviewees must come from the owner. Add approved people to `interview_profiles` with a position from 1 to 10 and set `approved` after consent. Public video and policy URL settings are in the environment example. Rebuild when changing public settings.

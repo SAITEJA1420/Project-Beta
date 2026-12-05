@@ -17,10 +17,6 @@ export default function App({ Component, pageProps, router }) {
         />
         <meta name="theme-color" content="#0a0f1e" />
         <link rel="icon" href="/favicon.svg" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-        />
         {name && <meta name="robots" content="noindex" />}
       </Head>
       <Component key={router.pathname} {...pageProps} />
