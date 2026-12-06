@@ -3,7 +3,7 @@ import { db, result, readable } from "../lib/client";
 import { products } from "../lib/catalog";
 import { Field } from "./Auth";
 import { Heading, Action, useTask, Notice } from "./Member";
-export default function Profile({ user, name, purchases, refresh }) {
+export default function Profile({ user, name, purchases, refresh, isAdmin }) {
   const task = useTask(),
     [receipt, setReceipt] = useState(null),
     [confirmDelete, setConfirm] = useState(false),
@@ -50,6 +50,7 @@ export default function Profile({ user, name, purchases, refresh }) {
   return (
     <>
       <Heading label="Profile" title={name} />
+      {isAdmin && <Action href="/admin">Open admin panel</Action>}
       {location.search.includes("payment=returned") && (
         <div className="card">
           <p className="card-title">Payment status</p>

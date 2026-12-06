@@ -8,6 +8,7 @@ const run = spawnSync(
 if (run.status !== 0) process.exit(run.status || 1);
 // Static hosts vary in clean-URL resolution. Keep the original .html bookmarks too.
 for (const name of [
+  "admin",
   "login",
   "signup",
   "forgot",

@@ -8,7 +8,7 @@ test("Project Beta database migrations and member workflows", async (t) => {
   const pg = new PGlite();
   try {
     await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls;
- create schema auth; create table auth.users(id uuid primary key);
+ create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,created_at timestamptz default now());
  create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
  grant usage on schema auth to anon,authenticated,service_role;
  create schema storage; create table storage.buckets(id text primary key,name text,public boolean);
@@ -262,6 +262,138 @@ test("Project Beta database migrations and member workflows", async (t) => {
             )
           )[0].amount_paise,
           79900,
+        );
+      },
+    );
+    await t.test(
+      "admin publishing, member delivery and directory authorization",
+      async () => {
+        await admin();
+        const staff = (
+          await rows(
+            "insert into auth.users values(gen_random_uuid(),'staff@example.com',now()) returning id",
+          )
+        )[0].id;
+        await rows("insert into beta_admin.staff values($1)", [staff]);
+        await pg.exec("grant insert on storage.objects to authenticated");
+        const questions = JSON.stringify([
+          {
+            prompt: "Which option?",
+            options: ["A", "B", "C", "D"],
+            correct: 2,
+          },
+        ]);
+        await as(b);
+        assert.equal(
+          (await rows("select public.is_site_admin() as ok"))[0].ok,
+          false,
+        );
+        for (const query of [
+          "select * from public.admin_directory('',0,false)",
+          "select public.admin_test_questions(1)",
+          "select public.admin_grant_access(auth.uid(),'cohort')",
+          "select public.admin_save_test(null,'test','[]',true)",
+          "insert into storage.objects(name,bucket_id) values('x','course-media')",
+          "insert into public.lesson_material(lesson_id,product,title) values('pd-restricted','placement','restricted')",
+        ])
+          await assert.rejects(
+            rows(query),
+            /Administrator access required|row-level security/,
+          );
+        await as(staff);
+        await rows(
+          "insert into public.lesson_material(lesson_id,product,title,module_name,body,video_path) values('ve-extra','video','Extra','Studio','Notes','video/private.mp4')",
+        );
+        await rows(
+          "insert into storage.objects(name,bucket_id) values('video/private.mp4','course-media')",
+        );
+        const id = (
+          await rows(
+            "select public.admin_save_test(null,'New test',$1,false) as id",
+            [questions],
+          )
+        )[0].id;
+        await assert.rejects(
+          rows("select public.admin_save_test($1,'Bad',$2,true)", [
+            id,
+            questions.replace('"correct":2', '"correct":9'),
+          ]),
+          /correct answer/,
+        );
+        assert.equal(
+          (await rows("select public.admin_test_questions($1) as q", [id]))[0]
+            .q[0].correct,
+          2,
+        );
+        await rows("select public.admin_save_test($1,'Ready',$2,true)", [
+          id,
+          questions,
+        ]);
+        await assert.rejects(
+          rows("select public.admin_save_test($1,'Edit',$2,true)", [
+            id,
+            questions,
+          ]),
+          /locked/,
+        );
+        assert.equal(
+          (
+            await rows(
+              "select * from public.admin_directory('staff@example.com',0,false)",
+            )
+          ).length,
+          1,
+        );
+        await as(b);
+        assert.equal(
+          (
+            await rows(
+              "select * from public.course_outline() where lesson_id='ve-extra'",
+            )
+          ).length,
+          1,
+        );
+        await admin();
+        const reader = (
+          await rows(
+            "insert into auth.users values(gen_random_uuid()) returning id",
+          )
+        )[0].id;
+        await as(reader);
+        assert.equal(
+          (
+            await rows(
+              "select * from public.lesson_material where lesson_id='ve-extra'",
+            )
+          ).length,
+          0,
+        );
+        assert.equal(
+          (
+            await rows(
+              "select * from storage.objects where name='video/private.mp4'",
+            )
+          ).length,
+          0,
+        );
+        await as(staff);
+        await rows("select public.admin_grant_access($1,'video')", [reader]);
+        await as(reader);
+        assert.equal(
+          (
+            await rows(
+              "select * from public.lesson_material where lesson_id='ve-extra'",
+            )
+          ).length,
+          1,
+        );
+        assert.equal(
+          (
+            await rows(
+              "select * from storage.objects where name='video/private.mp4'",
+            )
+          ).length,
+          1,
         );
       },
     );

@@ -1,0 +1,611 @@
+import { cloneElement, useEffect, useState } from "react";
+import { db, result, readable } from "../lib/client";
+import { courses, lessons, products } from "../lib/catalog";
+import { Action, Notice, useTask } from "./Member";
+
+function useRecords(load, dependencies) {
+  const [state, setState] = useState({});
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState({});
+    load()
+      .then((data) => {
+        if (active) setState({ data });
+      })
+      .catch((error) => {
+        if (active) setState({ error: readable(error) });
+      });
+    return () => {
+      active = false;
+    };
+  }, [...dependencies, revision]);
+  return { ...state, reload: () => setRevision((n) => n + 1) };
+}
+function Loading({ records }) {
+  return records.error ? (
+    <>
+      <Notice text={records.error} />
+      <Action quiet onClick={records.reload}>
+        Try again
+      </Action>
+    </>
+  ) : (
+    <p role="status">Loading…</p>
+  );
+}
+function Field({ label, children }) {
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      {cloneElement(children, { className: "input" })}
+    </label>
+  );
+}
+const media = () => db.storage.from("course-media");
+const prefixes = { placement: "pd", communication: "cm", video: "ve" };
+function LessonEditor({ product, row, onSaved }) {
+  const task = useTask();
+  const [id] = useState(
+    () => row?.lesson_id || prefixes[product] + "-" + crypto.randomUUID(),
+  );
+  const [uploaded, setUploaded] = useState({});
+  async function upload(file, type) {
+    if (!file?.size) return row?.[type + "_path"] || null;
+    if (uploaded[type]?.file === file) return uploaded[type].path;
+    const ext = file.name
+      .split(".")
+      .pop()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .slice(0, 10);
+    const path =
+      product + "/" + id + "/" + crypto.randomUUID() + (ext ? "." + ext : "");
+    await result(
+      media().upload(path, file, {
+        contentType: file.type || "application/octet-stream",
+      }),
+    );
+    setUploaded((previous) => ({ ...previous, [type]: { file, path } }));
+    return path;
+  }
+  function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    task.run(async () => {
+      const title = form.get("title").trim(),
+        module_name = form.get("module").trim(),
+        body = form.get("body").trim();
+      if (!title || !module_name)
+        throw Error("Enter a lesson title and module.");
+      if (
+        !body &&
+        !form.get("video")?.size &&
+        !form.get("resource")?.size &&
+        !row?.video_path &&
+        !row?.resource_path
+      )
+        throw Error(
+          "Add lesson notes, a video or a resource before publishing.",
+        );
+      const video_path = await upload(form.get("video"), "video");
+      const resource_path = await upload(form.get("resource"), "resource");
+      const values = { title, module_name, body, video_path, resource_path };
+      const table = db.from("lesson_material");
+      await result(
+        (row
+          ? table.update(values).eq("lesson_id", id)
+          : table.insert({ ...values, lesson_id: id, product })
+        )
+          .select("lesson_id")
+          .single(),
+      );
+      onSaved(id);
+    });
+  }
+  const group =
+    row && lessons(product).find((l) => l.id === row.lesson_id)?.module;
+  return (
+    <form className="card admin-form" onSubmit={submit}>
+      <fieldset disabled={task.busy}>
+        <legend className="card-title">
+          {row ? "Edit lesson" : "New lesson"}
+        </legend>
+        <Field label="Lesson title">
+          <input
+            name="title"
+            required
+            maxLength={200}
+            defaultValue={row?.title}
+          />
+        </Field>
+        <Field label="Module">
+          <input
+            name="module"
+            list="module-names"
+            required
+            defaultValue={row?.module_name || group || ""}
+            maxLength={120}
+          />
+        </Field>
+        <datalist id="module-names">
+          {courses[product].modules.map(([name]) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+        <Field label="Lesson notes">
+          <textarea name="body" rows={5} defaultValue={row?.body} />
+        </Field>
+        <Field
+          label={row?.video_path ? "Replace lesson video" : "Lesson video"}
+        >
+          <input name="video" type="file" accept="video/*" />
+        </Field>
+        {row?.video_path && (
+          <p className="row-meta">A recording is available to buyers.</p>
+        )}
+        <Field
+          label={
+            row?.resource_path
+              ? "Replace downloadable resource"
+              : "Downloadable resource"
+          }
+        >
+          <input name="resource" type="file" />
+        </Field>
+        <div className="card-actions">
+          <Action disabled={task.busy}>
+            {task.busy ? "Saving…" : "Publish lesson"}
+          </Action>
+        </div>
+      </fieldset>
+      <Notice text={task.notice} />
+    </form>
+  );
+}
+export function AdminCourses() {
+  const [product, setProduct] = useState("placement"),
+    [id, setId] = useState(""),
+    [notice, setNotice] = useState("");
+  const records = useRecords(
+    () =>
+      result(
+        db
+          .from("lesson_material")
+          .select("*")
+          .eq("product", product)
+          .order("added_at")
+          .order("lesson_id"),
+      ),
+    [product],
+  );
+  return (
+    <>
+      <div className="card admin-form">
+        <Field label="Course">
+          <select
+            value={product}
+            onChange={(e) => {
+              setProduct(e.target.value);
+              setId("");
+              setNotice("");
+            }}
+          >
+            {Object.entries(courses).map(([key, c]) => (
+              <option key={key} value={key}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {records.data && (
+          <Field label="Lesson">
+            <select
+              value={id}
+              onChange={(e) => {
+                setId(e.target.value);
+                setNotice("");
+              }}
+            >
+              <option value="">Add a new lesson</option>
+              {records.data.map((r) => (
+                <option key={r.lesson_id} value={r.lesson_id}>
+                  {r.title}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+      </div>
+      <Notice text={notice} />
+      {records.data ? (
+        <LessonEditor
+          key={product + id}
+          product={product}
+          row={records.data.find((r) => r.lesson_id === id)}
+          onSaved={(saved) => {
+            setId(saved);
+            setNotice("Lesson published to " + courses[product].name + ".");
+            records.reload();
+          }}
+        />
+      ) : (
+        <Loading records={records} />
+      )}
+    </>
+  );
+}
+
+const blankQuestion = () => ({
+  prompt: "",
+  options: ["", "", "", ""],
+  correct: 0,
+});
+function TestEditor({ test, initial, onSaved }) {
+  const [title, setTitle] = useState(test?.title || ""),
+    [questions, setQuestions] = useState(
+      initial.length ? initial : [blankQuestion()],
+    );
+  const task = useTask();
+  function change(i, patch) {
+    setQuestions((qs) => qs.map((q, n) => (n === i ? { ...q, ...patch } : q)));
+  }
+  async function importFile(file) {
+    if (!file) return;
+    return task.run(async () => {
+      const data = JSON.parse(await file.text());
+      if (
+        typeof data.title !== "string" ||
+        !Array.isArray(data.questions) ||
+        !data.questions.length ||
+        data.questions.length > 100 ||
+        data.questions.some(
+          (q) =>
+            !q ||
+            typeof q.prompt !== "string" ||
+            !Array.isArray(q.options) ||
+            q.options.length !== 4 ||
+            q.options.some((v) => typeof v !== "string") ||
+            !Number.isInteger(q.correct) ||
+            q.correct < 0 ||
+            q.correct > 3,
+        )
+      )
+        throw Error("Use the JSON format shown below.");
+      setTitle(data.title);
+      setQuestions(data.questions);
+      return "Imported. Review the questions before saving.";
+    });
+  }
+  function save(e) {
+    e.preventDefault();
+    const release = e.nativeEvent.submitter?.value === "release";
+    task.run(async () => {
+      const id = await result(
+        db.rpc("admin_save_test", {
+          test_number: test?.id ?? null,
+          test_title: title,
+          questions,
+          release,
+        }),
+      );
+      onSaved(id, release);
+    });
+  }
+  return (
+    <form className="card admin-form" onSubmit={save}>
+      <fieldset disabled={task.busy || test?.published}>
+        <legend className="card-title">
+          {test?.published ? "Released test" : "Test editor"}
+        </legend>
+        {!test?.published && (
+          <>
+            <Field label="Import test from JSON">
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={(e) => importFile(e.target.files[0])}
+              />
+            </Field>
+            <details>
+              <summary>JSON file format</summary>
+              <pre>
+                {JSON.stringify(
+                  {
+                    title: "Sample test",
+                    questions: [
+                      {
+                        prompt: "What is 2 + 2?",
+                        options: ["2", "3", "4", "5"],
+                        correct: 2,
+                      },
+                    ],
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+              <p>
+                Use 0 for the first correct option, through 3 for the fourth.
+              </p>
+            </details>
+          </>
+        )}
+        <Field label="Test title">
+          <input
+            required
+            maxLength={200}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </Field>
+        {questions.map((q, i) => (
+          <fieldset className="admin-question" key={i}>
+            <legend>Question {i + 1}</legend>
+            <Field label="Question">
+              <textarea
+                required
+                rows={2}
+                value={q.prompt}
+                onChange={(e) => change(i, { prompt: e.target.value })}
+              />
+            </Field>
+            <div className="admin-choices">
+              {q.options.map((v, n) => (
+                <Field key={n} label={"Option " + (n + 1)}>
+                  <input
+                    required
+                    value={v}
+                    onChange={(e) =>
+                      change(i, {
+                        options: q.options.map((s, k) =>
+                          k === n ? e.target.value : s,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+              ))}
+            </div>
+            <Field label="Correct option">
+              <select
+                value={q.correct}
+                onChange={(e) => change(i, { correct: Number(e.target.value) })}
+              >
+                {q.options.map((_, n) => (
+                  <option key={n} value={n}>
+                    Option {n + 1}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {!test?.published && questions.length > 1 && (
+              <Action
+                type="button"
+                small
+                quiet
+                onClick={() =>
+                  setQuestions((qs) => qs.filter((_, n) => n !== i))
+                }
+              >
+                Remove question
+              </Action>
+            )}
+          </fieldset>
+        ))}
+        {!test?.published && (
+          <div className="card-actions">
+            <Action
+              type="button"
+              small
+              quiet
+              disabled={questions.length >= 100}
+              onClick={() => setQuestions((qs) => [...qs, blankQuestion()])}
+            >
+              Add question
+            </Action>
+            <Action quiet value="draft">
+              Save draft
+            </Action>
+            <Action value="release">Publish test</Action>
+          </div>
+        )}
+      </fieldset>
+      <Notice text={task.notice} />
+    </form>
+  );
+}
+function SelectedTest({ test, onSaved }) {
+  const records = useRecords(
+    () =>
+      test
+        ? result(db.rpc("admin_test_questions", { test_number: test.id }))
+        : Promise.resolve([]),
+    [test?.id],
+  );
+  return records.data ? (
+    <TestEditor test={test} initial={records.data} onSaved={onSaved} />
+  ) : (
+    <Loading records={records} />
+  );
+}
+export function AdminTests() {
+  const [id, setId] = useState(""),
+    [notice, setNotice] = useState("");
+  const records = useRecords(
+    () =>
+      result(
+        db.from("practice_tests").select("id,title,published").order("id"),
+      ),
+    [],
+  );
+  if (!records.data) return <Loading records={records} />;
+  return (
+    <>
+      <div className="card admin-form">
+        <Field label="Practice test">
+          <select
+            value={id}
+            onChange={(e) => {
+              setId(e.target.value);
+              setNotice("");
+            }}
+          >
+            <option value="">Create a test</option>
+            {records.data.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.title} · {t.published ? "Released" : "Draft"}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <Notice text={notice} />
+      <SelectedTest
+        key={id}
+        test={records.data.find((t) => String(t.id) === id)}
+        onSaved={(saved, live) => {
+          setId(String(saved));
+          setNotice(
+            live
+              ? "Test released to Placement Decoded members."
+              : "Draft saved.",
+          );
+          records.reload();
+        }}
+      />
+    </>
+  );
+}
+
+function AccessGrant({ member, reload }) {
+  const task = useTask();
+  const available = [...Object.keys(courses), "cohort"].filter(
+    (key) => !member.purchases.some((p) => p.product === key),
+  );
+  if (!available.length) return null;
+  return (
+    <form
+      className="admin-grant"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const product = new FormData(e.currentTarget).get("product");
+        task.run(async () => {
+          await result(
+            db.rpc("admin_grant_access", {
+              member_id: member.user_id,
+              product_key: product,
+            }),
+          );
+          reload();
+        });
+      }}
+    >
+      <Field label="Grant access">
+        <select name="product">
+          {available.map((key) => (
+            <option key={key} value={key}>
+              {products[key]}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Action small quiet disabled={task.busy}>
+        Grant access
+      </Action>
+      <Notice text={task.notice} />
+    </form>
+  );
+}
+export function AdminDirectory({ buyers }) {
+  const [search, setSearch] = useState(""),
+    [page, setPage] = useState(0);
+  const records = useRecords(
+    () =>
+      result(
+        db.rpc("admin_directory", {
+          search_text: search,
+          page_number: page,
+          buyers_only: buyers,
+        }),
+      ),
+    [search, page, buyers],
+  );
+  return (
+    <>
+      <form
+        className="card admin-form admin-search"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setPage(0);
+          setSearch(new FormData(e.currentTarget).get("search").trim());
+        }}
+      >
+        <Field label="Find by email">
+          <input type="search" name="search" placeholder="Email address" />
+        </Field>
+        <Action small>Search</Action>
+      </form>
+      {records.data ? (
+        <>
+          <div className="admin-list">
+            {records.data.slice(0, 25).map((m) => (
+              <article className="card" key={m.user_id}>
+                <h2 className="card-title">
+                  {m.email || "Account without email"}
+                </h2>
+                <p className="row-meta">
+                  Joined {new Date(m.joined_at).toLocaleDateString("en-IN")}
+                </p>
+                {m.purchases.map((p) => (
+                  <div className="admin-purchase" key={p.product}>
+                    <strong>{products[p.product]}</strong>
+                    <span>{new Date(p.date).toLocaleDateString("en-IN")}</span>
+                    <span>
+                      {p.order_total != null
+                        ? (products[p.sku] || p.sku) +
+                          " order · ₹" +
+                          p.order_total / 100
+                        : p.amount != null
+                          ? "₹" + p.amount
+                          : "Manual access"}
+                    </span>
+                    {p.reference && <small>{p.reference}</small>}
+                  </div>
+                ))}
+                {!m.purchases.length && (
+                  <p className="card-meta">No course access yet.</p>
+                )}
+                {!buyers && <AccessGrant member={m} reload={records.reload} />}
+              </article>
+            ))}
+          </div>
+          {!records.data.length && (
+            <p role="status">No matching {buyers ? "purchases" : "users"}.</p>
+          )}
+          <div className="card-actions">
+            <Action
+              quiet
+              small
+              disabled={!page}
+              onClick={() => setPage((n) => n - 1)}
+            >
+              Previous
+            </Action>
+            <span>Page {page + 1}</span>
+            <Action
+              quiet
+              small
+              disabled={records.data.length <= 25}
+              onClick={() => setPage((n) => n + 1)}
+            >
+              Next
+            </Action>
+          </div>
+        </>
+      ) : (
+        <Loading records={records} />
+      )}
+    </>
+  );
+}

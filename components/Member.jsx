@@ -2,11 +2,19 @@ import { useState, useEffect, useCallback } from "react";
 import { db, result, requireUser, readable } from "../lib/client";
 import { Brand } from "./Auth";
 import Icon from "./Icon";
+import { courseCatalog, courses } from "../lib/catalog";
 const tabs = [
   ["home", "dashboard", "Home"],
   ["courses", "courses", "Courses"],
   ["tests", "tests", "Tests"],
   ["cohort", "cohort", "Cohort"],
+  ["profile", "profile", "Profile"],
+];
+const adminTabs = [
+  ["courses", "courses", "Courses"],
+  ["tests", "tests", "Tests"],
+  ["cohort", "users", "Users"],
+  ["doc", "purchases", "Purchases"],
   ["profile", "profile", "Profile"],
 ];
 export function Heading({ label, title, children }) {
@@ -85,7 +93,7 @@ export default function Member({ page, View }) {
       setError("");
       const u = await requireUser();
       if (!u || !active) return;
-      const [purchases, progress] = await Promise.all([
+      const [purchases, progress, outline, isAdmin] = await Promise.all([
         result(
           db
             .from("purchases")
@@ -96,10 +104,18 @@ export default function Member({ page, View }) {
         result(
           db.from("lesson_progress").select("lesson_id").eq("user_id", u.id),
         ),
+        ["course", "courses", "dashboard"].includes(page)
+          ? result(db.rpc("course_outline"))
+          : null,
+        ["profile", "admin"].includes(page)
+          ? result(db.rpc("is_site_admin"))
+          : false,
       ]);
       if (active)
         setState({
           user: u,
+          catalog: outline ? courseCatalog(outline) : courses,
+          isAdmin,
           purchases,
           owned: purchases.map((p) => p.product),
           done: progress.map((p) => p.lesson_id),
@@ -117,7 +133,7 @@ export default function Member({ page, View }) {
       active = false;
       subscription.unsubscribe();
     };
-  }, [revision]);
+  }, [revision, page]);
   const name =
     state?.user.user_metadata?.full_name ||
     state?.user.email?.split("@")[0] ||
@@ -129,12 +145,18 @@ export default function Member({ page, View }) {
     .map((w) => w[0])
     .join("")
     .toUpperCase();
-  const nav = tabs.map(([icon, path, label]) => (
+  const inAdmin = page === "admin" && state?.isAdmin;
+  const section = inAdmin
+    ? new URLSearchParams(location.search).get("tab") || "courses"
+    : page;
+  const nav = (inAdmin ? adminTabs : tabs).map(([icon, path, label]) => (
     <a
       key={path}
-      href={"/" + path}
+      href={inAdmin && path !== "profile" ? "/admin?tab=" + path : "/" + path}
       aria-current={
-        (page === "course" ? "courses" : page) === path ? "page" : undefined
+        (section === "course" ? "courses" : section) === path
+          ? "page"
+          : undefined
       }
     >
       <Icon name={icon} />
@@ -149,7 +171,10 @@ export default function Member({ page, View }) {
       <div className="app">
         <aside className="app-side band-dark">
           <Brand />
-          <nav className="app-nav" aria-label="Member area">
+          <nav
+            className="app-nav"
+            aria-label={inAdmin ? "Administration" : "Member area"}
+          >
             {nav}
           </nav>
           <div className="app-user">
@@ -182,7 +207,10 @@ export default function Member({ page, View }) {
             </div>
           )}
         </main>
-        <nav className="app-tabbar band-dark" aria-label="Member area">
+        <nav
+          className="app-tabbar band-dark"
+          aria-label={inAdmin ? "Administration" : "Member area"}
+        >
           {nav}
         </nav>
       </div>

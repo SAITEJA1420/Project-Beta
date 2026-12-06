@@ -3,8 +3,8 @@ import { db, result, readable } from "../lib/client";
 import { courses, lessons, courseLink } from "../lib/catalog";
 import { Heading, Action, Empty, useTask, Notice } from "./Member";
 import Icon from "./Icon";
-function stats(c, done) {
-  const all = lessons(c),
+function stats(c, done, catalog) {
+  const all = lessons(c, catalog),
     count = all.filter((l) => done.includes(l.id)).length;
   return {
     count,
@@ -27,14 +27,14 @@ function Progress({ value }) {
     </div>
   );
 }
-export function Cards({ owned, done, onlyOwned = false }) {
+export function Cards({ owned, done, onlyOwned = false, catalog = courses }) {
   return (
     <div className="cards cards--3">
-      {Object.entries(courses)
+      {Object.entries(catalog)
         .filter(([c]) => !onlyOwned || owned.includes(c))
         .map(([c, course]) => {
           const mine = owned.includes(c),
-            s = stats(c, done);
+            s = stats(c, done, catalog);
           return (
             <article className="card course-card" key={c}>
               <span className={"pill " + (mine ? "pill--done" : "pill--lock")}>
@@ -97,7 +97,7 @@ export function Courses(props) {
     </>
   );
 }
-export function Dashboard({ owned, done, name, user, purchases }) {
+export function Dashboard({ owned, done, name, user, purchases, catalog }) {
   const [last, setLast] = useState(null),
     [session, setSession] = useState(null),
     [scores, setScores] = useState([]),
@@ -139,9 +139,10 @@ export function Dashboard({ owned, done, name, user, purchases }) {
   }, [user.id, owned]);
   const now = new Date(),
     ids = owned.filter((c) => courses[c]),
-    c = ids.find((c) => lessons(c).some((l) => l.id === last)) || ids[0],
-    s = c && stats(c, done),
-    lesson = c && (lessons(c).find((l) => l.id === last) || s.next);
+    c =
+      ids.find((c) => lessons(c, catalog).some((l) => l.id === last)) || ids[0],
+    s = c && stats(c, done, catalog),
+    lesson = c && (lessons(c, catalog).find((l) => l.id === last) || s.next);
   const eligible = purchases.some(
     (p) =>
       ["placement", "video"].includes(p.product) &&
@@ -206,7 +207,7 @@ export function Dashboard({ owned, done, name, user, purchases }) {
           <h2 className="section-title">
             Your courses <a href="/courses">All courses</a>
           </h2>
-          <Cards owned={owned} done={done} />
+          <Cards owned={owned} done={done} catalog={catalog} />
         </>
       ) : (
         <>
@@ -251,7 +252,7 @@ export function Dashboard({ owned, done, name, user, purchases }) {
             Practice tests <a href="/tests">All tests</a>
           </h2>
           <div className="card">
-            <p className="card-title">{scores.length} of 10 completed</p>
+            <p className="card-title">{scores.length} completed</p>
             <p className="card-meta">
               {scores.length
                 ? "Best score · " + Math.max(...scores) + "%"
@@ -266,15 +267,15 @@ export function Dashboard({ owned, done, name, user, purchases }) {
     </>
   );
 }
-export function Player({ owned, done, user, refresh }) {
+export function Player({ owned, done, user, refresh, catalog }) {
   const q = new URLSearchParams(location.search),
     key = q.get("c") || "placement",
     valid = Object.hasOwn(courses, key),
     c = valid ? key : "placement",
-    course = courses[c],
-    all = lessons(c),
+    course = catalog[c],
+    all = lessons(c, catalog),
     mine = owned.includes(c),
-    s = stats(c, done);
+    s = stats(c, done, catalog);
   const [fallback] = useState(() => s.next.id),
     l = all.find((x) => x.id === (q.get("l") || fallback)) || all[0],
     idx = all.indexOf(l),

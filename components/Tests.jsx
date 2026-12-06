@@ -64,7 +64,7 @@ export default function Tests({ owned, user }) {
   return (
     <>
       <Heading label="Practice tests" title="Online test practice.">
-        Ten practice tests covering aptitude, reasoning and software
+        Practice tests covering aptitude, reasoning and software
         fundamentals.
       </Heading>
       {!mine ? (
